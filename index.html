@@ -5669,5 +5669,42 @@ generate();const subtitle=document.querySelector('header small');if(subtitle)sub
 })();
 
 </script>
+
+<!-- ZERO: marcações online de PT individual -->
+<script>
+(function(){
+"use strict";
+const bookingURL="https://zero-pt-antonio.levelcormorant8.chatgpt.site/";
+const managementURL="https://zero-pt-antonio.levelcormorant8.chatgpt.site/admin";
+function openPTBookings(){
+ document.getElementById("home").classList.add("hidden");
+ document.getElementById("editor").classList.remove("hidden");
+ document.getElementById("sectionTitle").textContent="Marcações PT";
+ const form=document.getElementById("formArea"),items=document.getElementById("items");
+ form.replaceChildren();items.replaceChildren();
+ function add(tag,text,parent=form){const e=document.createElement(tag);e.textContent=text;parent.appendChild(e);return e}
+ add("h3","PT individual · 37,50 €");
+ add("p","Duração aproximada: 1 hora. Uma pessoa por horário.");
+ add("p","Adiciona os horários disponíveis e consulta os nomes e contactos de quem reservou na tua área de gestão.");
+ const manage=add("a","Gerir horários e reservas ↗");manage.href=managementURL;manage.target="_blank";manage.rel="noopener";manage.style.cssText="display:inline-block;padding:14px;background:#d9b77c;color:#17191e;border-radius:10px;font-weight:700;text-decoration:none";
+ add("p","Entra com a mesma conta ChatGPT que usas aqui. A área de gestão só está acessível à tua conta.");
+ add("h3","Link para partilhar",items);
+ const label=add("label","Link de reservas",items);label.htmlFor="zeroPTLink";
+ const input=document.createElement("input");input.id="zeroPTLink";input.value=bookingURL;input.readOnly=true;items.appendChild(input);
+ const status=add("p","",items);status.setAttribute("role","status");
+ const copy=add("button","Copiar link",items);
+ copy.onclick=async()=>{try{await navigator.clipboard.writeText(bookingURL);status.textContent="Link copiado. Podes enviá-lo aos teus clientes."}catch{input.focus();input.select();status.textContent="Seleciona e copia o link acima."}};
+ const preview=add("a"," Ver página de reservas ↗",items);preview.href=bookingURL;preview.target="_blank";preview.rel="noopener";preview.style.cssText="display:inline-block;margin:14px;color:inherit";
+ add("p","As reservas ficam guardadas online. Para já, consultam-se na gestão de marcações e não são copiadas automaticamente para a agenda ou finanças da ZERO.",items);
+}
+const grid=document.querySelector("#home .grid");
+if(grid&&!document.getElementById("zeroPTBookingsCard")){
+ const c=document.createElement("button");c.id="zeroPTBookingsCard";c.className="card";c.type="button";c.style.cssText="text-align:left;color:inherit;font:inherit";c.textContent="📅";
+ const b=document.createElement("b");b.textContent="Marcações PT";
+ const s=document.createElement("span");s.textContent="Horários, reservas e link para clientes";
+ c.append(b,s);c.onclick=openPTBookings;grid.appendChild(c);
+}
+})();
+</script>
 </body>
 </html>
