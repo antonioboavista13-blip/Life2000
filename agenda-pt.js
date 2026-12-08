@@ -24,7 +24,25 @@
   let busy=false;
   const title=$('h3','Pedidos de PT');const state=$('p');state.setAttribute('role','status');
   const controls=$('div');controls.className='actionbar';
-  const list=$('div');box.append(title,state,controls,list);
+  const list=$('div'),smsArea=$('div');box.append(title,state,controls,smsArea,list);
+  function showSMS(draft){
+   smsArea.replaceChildren();
+   if(!draft||!/^\+?\d{7,15}$/.test(draft.number)||typeof draft.text!=='string')return false;
+   const card=$('section');card.className='subpanel';
+   card.append($('h4','Mensagem para o cliente'),$('p','Para: '+draft.number));
+   const preview=$('textarea');preview.value=draft.text;preview.readOnly=true;
+   preview.rows=3;preview.setAttribute('aria-label','Mensagem a enviar ao cliente');
+   const link=$('a','Abrir nas Mensagens');
+   const apple=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+   // iOS uses &body= while some other clients follow the standard ?body=.
+   link.href='sms:'+draft.number+(apple?'&body=':'?body=')+encodeURIComponent(draft.text);
+   link.style.display='inline-block';link.style.margin='0 12px 8px 0';
+   card.append(preview,link);
+   button('Copiar texto',async()=>{try{await navigator.clipboard.writeText(draft.text);state.textContent='Texto copiado. Podes colá-lo nas Mensagens.'}catch{preview.focus();preview.select();state.textContent='Texto selecionado. Copia-o e cola-o nas Mensagens.'}},card);
+   button('Fechar rascunho',()=>smsArea.replaceChildren(),card);
+   card.append($('small','Revê a mensagem no iPhone e toca em Enviar. O ZERO não envia nada automaticamente.'));
+   smsArea.append(card);return true;
+  }
   function button(label,fn,wrap=controls){
    const b=$('button',label);b.type='button';b.className='secondary';
    b.onclick=async()=>{b.disabled=true;try{await fn()}catch(e){if(version===epoch)state.textContent=e.message||'Não foi possível concluir.'}finally{b.disabled=false}};
@@ -45,7 +63,13 @@
      const question=decision==='accept'?(conflicts.length?'Já tens um compromisso a esta hora. Confirmar mesmo assim?':'Confirmar esta aula de PT?'):'Recusar este pedido de PT?';
      if(!confirm(question))return;
      busy=true;
-     try{await api('decide',{id:r.id,decision});await refresh();state.textContent=decision==='accept'?'Aula confirmada. O aluno pode ver o estado no link do pedido.':'Pedido recusado.'}
+     try{
+      const result=await api('decide',{id:r.id,decision,prepareSms:true});
+      await refresh();
+      if(version!==epoch||!box.isConnected||!value(tokenKey))return;
+      const drafted=showSMS(result.sms);
+      state.textContent=(decision==='accept'?'Aula confirmada. ':'Pedido recusado. ')+(drafted?'SMS preparado abaixo. Ainda não foi enviado.':'Sem número válido para preparar o SMS.');
+     }
      finally{busy=false}
     },card);
     list.append(card);
@@ -75,7 +99,7 @@
    button('Testar aviso',async()=>{await api('push-test',{});state.textContent='Teste enviado ao dispositivo. Verifica as notificações.'});
   }
   function setup(){
-   controls.replaceChildren();
+   controls.replaceChildren();smsArea.replaceChildren();
    if(value(tokenKey)){
     button('Atualizar pedidos',refresh);
     button('Desligar',async()=>{if(!confirm('Desligar as Marcações PT deste ZERO?'))return;await api('disconnect',{});++request;set(tokenKey,'');set(noticeKey,'');rows=[];setup();draw();state.textContent='Marcações desligadas.'});
