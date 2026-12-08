@@ -143,6 +143,8 @@ nav {
 }
 
 </style>
+<link rel="manifest" href="./zero.webmanifest">
+<script src="./agenda-pt.js" defer></script>
 </head>
 <body>
 <header>
@@ -4185,7 +4187,7 @@ function occurrences(event,start,end){
  return out;
 }
 function eventsBetween(start,end){
- const all=[];
+ const all=(window.zeroPTAgenda?.events()||[]).filter(e=>e.date>=iso(start)&&e.date<=iso(end));
  entries().forEach(e=>all.push(...occurrences(e,start,end)));
  getData('agenda').forEach((e,i)=>{
   if(!e.date)return;
@@ -4351,7 +4353,9 @@ function calendar(){
    }
    if(e.detail)card.appendChild(el('p',e.detail));
    const ac=actions(card);
-   if(!e.legacy){
+   if(e.onlinePT){
+    card.appendChild(el('small','Pedido recebido através das Marcações PT.'));
+   }else if(!e.legacy){
     btn(ac,'Editar',()=>editEvent(e.id),'secondary');
     btn(ac,'Eliminar',()=>{
      if(!confirm('Eliminar esta marcação?'))return;
@@ -4364,6 +4368,12 @@ function calendar(){
   });
  }
  render();
+ window.zeroPTAgenda?.mount(form,render,event=>{
+  const day=fromISO(event.date);
+  const mins=t=>{const [h,m]=(t||'00:00').split(':').map(Number);return h*60+m};
+  const start=mins(event.time),end=start+event.duration;
+  return eventsBetween(day,day).filter(e=>e.id!==event.id&&(!e.onlinePT||e.detail==='Confirmado online')&&start<mins(e.time)+(Number(e.duration)||60)&&end>mins(e.time));
+ });
 }
 function editEvent(id=null){
  clear();
