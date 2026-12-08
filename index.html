@@ -142,9 +142,14 @@ nav {
   position: fixed;
 }
 
+.zero-pt-badge:not([hidden]){
+ display:inline-block;margin-left:.45em;padding:0 .45em;min-width:1.55em;
+ border-radius:999px;background:#a33238;color:#fff;text-align:center;
+ font-size:11px;font-weight:700;line-height:1.55;vertical-align:middle;
+}
 </style>
 <link rel="manifest" href="./zero.webmanifest">
-<script src="./agenda-pt.js" defer></script>
+<script src="./agenda-pt.js?v=pendentes1" defer></script>
 </head>
 <body>
 <header>
@@ -155,7 +160,7 @@ nav {
 <section id="home">
 <h2>O meu espaço</h2>
 <div class="grid">
-<div class="card" onclick="show('agenda')">📅<b>Agenda</b><span>Tarefas e compromissos</span></div>
+<div class="card" onclick="show('agenda')">📅<b>Agenda<small class="zero-pt-badge" hidden></small></b><span>Tarefas e compromissos</span></div>
 <div class="card" onclick="show('alunos')">👥<b>Alunos</b><span>Fichas e planos</span></div>
 <div class="card" onclick="show('treinos')">🥊<b>Treinos</b><span>Modelos reutilizáveis</span></div>
 <div class="card" onclick="show('nutricao')">🥗<b>Nutrição</b><span>Modelos alimentares</span></div>
@@ -176,7 +181,7 @@ nav {
 </main>
 <nav>
 <button onclick="show('home')">⌂ Início</button>
-<button onclick="show('agenda')">▦ Agenda</button>
+<button onclick="show('agenda')">▦ Agenda<small class="zero-pt-badge" hidden></small></button>
 <button onclick="show('alunos')">♙ Alunos</button>
 <button onclick="show('notas')">✎ Notas</button>
 </nav>

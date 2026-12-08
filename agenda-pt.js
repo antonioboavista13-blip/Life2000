@@ -4,9 +4,18 @@
  const tokenKey='zero_pt_agenda_token_v1', noticeKey='zero_pt_push_on';
  const $=(tag,text)=>{const e=document.createElement(tag);if(text)e.textContent=text;return e};
  const format=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Lisbon',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
- let rows=[],panel,timer,epoch=0,request=0,reg,key;
+ let rows=[],panel,timer,epoch=0,request=0,idleRequest,reg,key;
  function value(k){try{return localStorage.getItem(k)||''}catch{return ''}}
  function set(k,v){if(v)localStorage.setItem(k,v);else localStorage.removeItem(k)}
+ function pendingRows(){const now=Date.now();return rows.filter(r=>r.status==='pending'&&r.starts_at>now)}
+ function drawBadges(count){
+  for(const badge of document.querySelectorAll('.zero-pt-badge')){
+   badge.hidden=count===0;
+   badge.textContent=count?String(count):'';
+   if(count)badge.setAttribute('aria-label',count===1?'1 pedido de PT pendente':count+' pedidos de PT pendentes');
+   else badge.removeAttribute('aria-label');
+  }
+ }
  function asEvent(r){const [date,time]=format.format(new Date(r.starts_at)).split(' ');return {id:'online_pt_'+r.id,onlinePT:true,title:'PT · '+r.name,date,time,on:date,duration:Math.round((r.ends_at-r.starts_at)/60000),category:'PT',detail:r.status==='pending'?'Pedido pendente':'Confirmado online'}}
  async function api(path,body){
   const token=value(tokenKey);
@@ -51,7 +60,9 @@
   function draw(){
    if(version!==epoch||!box.isConnected)return;
    list.replaceChildren();
-   const pending=rows.filter(r=>r.status==='pending'&&r.starts_at>Date.now());
+   const pending=pendingRows();
+   drawBadges(pending.length);
+   if(pending.length&&container.firstElementChild!==box)container.prepend(box);
    title.textContent='Pedidos de PT'+(pending.length?' · '+pending.length+' pendente'+(pending.length===1?'':'s'):'');
    if(!pending.length&&value(tokenKey))list.append($('p','Sem pedidos pendentes.'));
    for(const r of pending){
@@ -78,9 +89,10 @@
   }
   async function refresh(){
    if(!value(tokenKey)||version!==epoch||!box.isConnected)return;
-   const seq=++request;
-   try{const items=await api('requests');if(version!==epoch||seq!==request||!box.isConnected)return;rows=items;state.textContent='';draw()}
-   catch(e){if(version!==epoch||seq!==request||!box.isConnected)return;if(e.status===401){rows=[];set(tokenKey,'');set(noticeKey,'');setup();draw()}state.textContent=e.message}
+   const seq=++request, token=value(tokenKey);
+   const current=()=>version===epoch&&seq===request&&box.isConnected&&token===value(tokenKey);
+   try{const items=await api('requests');if(!current())return;rows=items;state.textContent='';draw()}
+   catch(e){if(!current())return;if(e.status===401){rows=[];set(tokenKey,'');set(noticeKey,'');setup();draw()}state.textContent=e.message}
   }
   async function setupPush(versionAtStart){
    if(!('serviceWorker' in navigator)||!('PushManager' in window)||!('Notification' in window))return;
@@ -116,10 +128,34 @@
     button('Ligar Marcações PT',async()=>{const {token}=await api('pair',{code:input.value.trim()});set(tokenKey,token);setup();await refresh()});
    }
   }
-  setup();refresh();
+  setup();if(pendingRows().length&&value(tokenKey))container.prepend(box);refresh();
   timer=setInterval(()=>{if(!box.isConnected){clearInterval(timer);return}if(!document.hidden&&!busy)refresh()},25000);
  }
  window.zeroPTAgenda={mount,events:()=>rows.filter(r=>r.status==='booked'||(r.status==='pending'&&r.starts_at>Date.now())).map(asEvent)};
- window.addEventListener('focus',()=>{if(panel?.isConnected){const b=[...panel.querySelectorAll('button')].find(x=>x.textContent==='Atualizar pedidos');b?.click()}});
+ // Keep the Agenda shortcut up to date even on the home screen.
+ async function refreshShortcuts(){
+  if(document.hidden||panel?.isConnected||idleRequest)return;
+  const token=value(tokenKey);
+  if(!token){rows=[];drawBadges(0);return}
+  const seq=++request;
+  const current=()=>seq===request&&!panel?.isConnected&&token===value(tokenKey);
+  idleRequest=true;
+  try{
+   const items=await api('requests');
+   if(current()){rows=items;drawBadges(pendingRows().length)}
+  }catch(e){
+   if(current()&&e.status===401){rows=[];drawBadges(0)}
+   else if(current())drawBadges(pendingRows().length);
+  }finally{idleRequest=false}
+ }
+ function refreshVisible(){
+  if(document.hidden)return;
+  if(panel?.isConnected){const b=[...panel.querySelectorAll('button')].find(x=>x.textContent==='Atualizar pedidos');b?.click()}
+  else refreshShortcuts();
+ }
+ window.addEventListener('focus',refreshVisible);
+ document.addEventListener('visibilitychange',refreshVisible);
+ setInterval(refreshShortcuts,25000);
  if(new URLSearchParams(location.search).get('agenda')==='pt'){show('agenda');document.getElementById('zero-pedidos-pt')?.scrollIntoView()}
+ else refreshShortcuts();
 })();
