@@ -8,6 +8,7 @@
  function value(k){try{return localStorage.getItem(k)||''}catch{return ''}}
  function set(k,v){if(v)localStorage.setItem(k,v);else localStorage.removeItem(k)}
  function pendingRows(){const now=Date.now();return rows.filter(r=>r.status==='pending'&&r.starts_at>now)}
+ function pendingCount(pending=pendingRows()){return new Set(pending.map(r=>r.monthly_id||r.id)).size}
  function drawBadges(count){
   for(const badge of document.querySelectorAll('.zero-pt-badge')){
    badge.hidden=count===0;
@@ -30,7 +31,7 @@
   clearInterval(timer);const version=++epoch;
   panel=$('section');panel.className='subpanel';panel.id='zero-pedidos-pt';container.append(panel);
   const box=panel;
-  let busy=false;
+  let busy=false;const values=new Map();
   const title=$('h3','Pedidos de PT');const state=$('p');state.setAttribute('role','status');
   const controls=$('div');controls.className='actionbar';
   const list=$('div'),smsArea=$('div');box.append(title,state,controls,smsArea,list);
@@ -61,11 +62,19 @@
    if(version!==epoch||!box.isConnected)return;
    list.replaceChildren();
    const pending=pendingRows();
-   drawBadges(pending.length);
+   const count=pendingCount(pending);
+   drawBadges(count);
    if(pending.length&&container.firstElementChild!==box)container.prepend(box);
-   title.textContent='Pedidos de PT'+(pending.length?' · '+pending.length+' pendente'+(pending.length===1?'':'s'):'');
+   title.textContent='Pedidos de PT'+(count?' · '+count+' pendente'+(count===1?'':'s'):'');
    if(!pending.length&&value(tokenKey))list.append($('p','Sem pedidos pendentes.'));
+   const groups=new Map();
+   for(const r of rows)if(r.status==='pending'&&r.monthly_id){
+    if(!groups.has(r.monthly_id))groups.set(r.monthly_id,[]);
+    groups.get(r.monthly_id).push(r);
+   }
+   for(const group of groups.values())if(group.some(r=>r.starts_at>Date.now()))drawMonthly(group);
    for(const r of pending){
+    if(r.monthly_id)continue;
     const e=asEvent(r), card=$('div');card.className='subpanel';
     card.append($('b',e.title),$('p',e.date.split('-').reverse().join('/')+' às '+e.time+' · '+e.duration+' min'));
     for(const [label,decision] of [['Aceitar','accept'],['Recusar','refuse']])button(label,async()=>{
@@ -86,6 +95,38 @@
     list.append(card);
    }
    renderCalendar();
+  }
+  function drawMonthly(group){
+   const first=group[0], price=first.monthly_price;
+   const card=$('div');card.className='subpanel';
+   card.append($('b','Pedido mensal · '+first.name),$('p',group.length+' aulas · '+(price?money(price)+' no total':'Preço a combinar')));
+   const dates=$('ul');
+   for(const r of group){const e=asEvent(r);dates.append($('li',e.date.split('-').reverse().join('/')+' às '+e.time))}
+   card.append(dates);
+   const amount=$('input');amount.type='number';amount.inputMode='decimal';amount.min='0.01';amount.max='10000';amount.step='0.01';amount.placeholder='Valor total (€)';amount.setAttribute('aria-label','Valor total mensal em euros');amount.value=values.get(first.monthly_id)??(price?String(price/100):'');
+   amount.oninput=()=>values.set(first.monthly_id,amount.value);card.append(amount);
+   let quoted=price;
+   async function monthly(action,extra){
+    if(busy)return;
+    busy=true;
+    try{
+     const result=await api('monthly',{id:first.monthly_id,action,...extra});
+     if(action==='quote'){quoted=result.price_cents;accept.disabled=false}
+     else {values.delete(first.monthly_id);await refresh()}
+     if(version!==epoch||!box.isConnected||!value(tokenKey))return;
+     const drafted=showSMS(result.sms);
+     state.textContent=(action==='quote'?'Preço preparado. O pedido continua pendente.':action==='accept'?'Aulas confirmadas.':'Pedido recusado.')+(drafted?' Revê o SMS antes de enviar.':'');
+    }finally{busy=false}
+   }
+   function money(c){return new Intl.NumberFormat('pt-PT',{style:'currency',currency:'EUR'}).format(c/100)}
+   button('Preparar SMS com o preço',()=>monthly('quote',{price_cents:Math.round(Number(amount.value)*100)}),card);
+   const accept=button('Confirmar aulas',async()=>{
+    const conflicts=group.reduce((n,r)=>n+(findConflicts(asEvent(r)).length?1:0),0);
+    if(!confirm((conflicts?'Tens compromissos sobrepostos em '+conflicts+' datas. ':'')+'O aluno concordou com o total de '+money(quoted)+'?'))return;
+    await monthly('accept',{agreed:true,price_cents:quoted});
+   },card);accept.disabled=!price;
+   button('Recusar pedido',async()=>{if(confirm('Recusar todas as aulas deste pedido mensal?'))await monthly('refuse')},card);
+   list.append(card);
   }
   async function refresh(){
    if(!value(tokenKey)||version!==epoch||!box.isConnected)return;
@@ -142,10 +183,10 @@
   idleRequest=true;
   try{
    const items=await api('requests');
-   if(current()){rows=items;drawBadges(pendingRows().length)}
+   if(current()){rows=items;drawBadges(pendingCount())}
   }catch(e){
    if(current()&&e.status===401){rows=[];drawBadges(0)}
-   else if(current())drawBadges(pendingRows().length);
+   else if(current())drawBadges(pendingCount());
   }finally{idleRequest=false}
  }
  function refreshVisible(){
