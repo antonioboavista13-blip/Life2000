@@ -4212,6 +4212,26 @@ function occurrences(event,start,end){
  }
  return out;
 }
+// Preview only: retain past occurrences of a student's training series.
+window.zeroPlanEndStudentTraining=function(studentId,cutoff){
+ const day=fromISO(cutoff),lastPast=iso(addDays(day,-1));
+ let singles=0,series=0;
+ const isTraining=e=>e.studentId===studentId&&!e.mensalidadeId&&(e.category==='PT'||e.category==='Treino');
+ const agenda50=entries().flatMap(e=>{
+  if(!isTraining(e)||!e.date)return [e];
+  const base=fromISO(e.date);
+  if(!Number.isFinite(+base))return [e];
+  const start=base>day?base:day;
+  // 62 days covers every supported cadence, even a monthly date like the 31st.
+  if(!occurrences(e,start,addDays(start,62)).length)return [e];
+  if((e.repeat||'none')==='none'||e.date>=cutoff){singles++;return []}
+  series++;return [{...e,until:lastPast}];
+ });
+ const before=getData('agenda');
+ const agenda=before.filter(e=>!(isTraining(e)&&typeof e.date==='string'&&e.date.slice(0,10)>=cutoff));
+ singles+=before.length-agenda.length;
+ return {singles,series,agenda50,agenda:agenda.length===before.length?null:agenda};
+};
 function eventsBetween(start,end){
  const all=(window.zeroPTAgenda?.events()||[]).filter(e=>e.date>=iso(start)&&e.date<=iso(end));
  entries().forEach(e=>all.push(...occurrences(e,start,end)));
@@ -5646,9 +5666,35 @@ window.zeroPTTogglePayment=function(id){
  else{const pid=uid();s.pagamentos.unshift({id:pid,data:today(),valor:Number(entry.valor),descricao:'PT — '+entry.mes,metodo:'Outro',mensalidadeId:entry.id});entry.pago=true;entry.dataLiquidacao=today();entry.pagamentoId=pid;}
  return write({alunos:people,[D]:dues});
 };
+function removePendingDue(id,dueId){
+ const dues=getData(D),entry=dues.find(x=>x.id===dueId&&x.alunoId===id&&!x.pago);
+ const people=getData('alunos'),student=people.find(s=>s.id===id);
+ if(!entry||!student)return false;
+ if(!confirm('Remover a mensalidade pendente de '+entry.mes+' ('+money(entry.valor)+') de '+student.nome+'? Não será marcada como paga nem criada de novo automaticamente.'))return false;
+ const skipped=Array.isArray(student.mensalidadesIgnoradas)?student.mensalidadesIgnoradas:[];
+ student.mensalidadesIgnoradas=[...new Set([...skipped,entry.mes])];
+ const changed={alunos:people,[D]:dues.filter(x=>x!==entry)};
+ for(const key of ['agenda','agenda50']){
+  const rows=getData(key), remaining=rows.filter(x=>x.mensalidadeId!==entry.id);
+  if(rows.length!==remaining.length)changed[key]=remaining;
+ }
+ return write(changed);
+}
+function removeFutureTraining(id,status){
+ const student=getData('alunos').find(s=>s.id===id);
+ if(!student)return;
+ const cutoff=today(),plan=window.zeroPlanEndStudentTraining(id,cutoff);
+ if(!plan.singles&&!plan.series){status.textContent='Não encontrei treinos futuros associados a este aluno na Agenda. As marcações online e as que não têm aluno associado não são alteradas.';return}
+ const counts=[];
+ if(plan.singles)counts.push(plan.singles+' '+(plan.singles===1?'marcação a remover':'marcações a remover'));
+ if(plan.series)counts.push(plan.series+' '+(plan.series===1?'série a terminar':'séries a terminar'));
+ if(!confirm('Remover os treinos de '+student.nome+' a partir de '+cutoff.split('-').reverse().join('/')+', inclusive? '+counts.join(' e ')+'. Os treinos anteriores, as marcações online e as mensalidades não são alterados.'))return;
+ const changes={agenda50:plan.agenda50};if(plan.agenda)changes.agenda=plan.agenda;
+ if(write(changes)){stats();status.textContent='Treinos futuros removidos da Agenda. Os anteriores foram mantidos.'}
+}
 function generate(){
  const month=today().slice(0,7),all=getData(D);let changed=false;
- getData('alunos').forEach(s=>{const p=s.ptMensal;if(!p?.ativo||!p.inicio||p.inicio>month||all.some(x=>x.alunoId===s.id&&x.mes===month))return;
+ getData('alunos').forEach(s=>{const p=s.ptMensal;if(!p?.ativo||!p.inicio||p.inicio>month||(Array.isArray(s.mensalidadesIgnoradas)&&s.mensalidadesIgnoradas.includes(month))||all.some(x=>x.alunoId===s.id&&x.mes===month))return;
  const covered=p.pagoAte&&p.pagoAte>=month+'-01';
  all.push({id:uid(),alunoId:s.id,mes:month,valor:covered?0:Number(p.valor),vencimento:month+'-'+String(p.dia||6).padStart(2,'0'),pago:!!covered||Number(p.valor)===0,dataLiquidacao:'',ptAutomatico:true,cobertoAte:covered?p.pagoAte:''});changed=true;});
  if(changed)saveData(D,all);
@@ -5681,6 +5727,7 @@ function pt(id){
  const dues=getData(D).filter(x=>x.alunoId===id).sort((a,b)=>b.mes.localeCompare(a.mes));
  if(!dues.length)list.appendChild(el('p','Sem mensalidades geradas. Ativa a mensalidade e guarda.'));
  dues.forEach(x=>{const box=panel(list,x.mes+' · '+money(x.valor));box.appendChild(el('p',x.pago?'Liquidada':(x.vencimento<today()?'Em atraso':'Pendente')));box.appendChild(el('p','Vencimento: '+x.vencimento));if(x.cobertoAte)box.appendChild(el('p','Abrangida pelo pagamento até '+x.cobertoAte));
+ if(!x.pago)btn(box,'Remover mensalidade',()=>{if(removePendingDue(id,x.id))pt(id);},'danger');
  if(!x.pago)btn(box,'Registar recebimento',()=>{
  const received=field(box,'Data do recebimento',today(),'date');
  const method=select(box,'Método',[['MB Way','MB Way'],['Dinheiro','Dinheiro'],['Transferência','Transferência'],['Outro','Outro']],'MB Way');
@@ -5698,7 +5745,15 @@ const presets=[
 ].map(([id,titulo,conteudo,rows])=>({id,titulo,conteudo,estruturado:true,blocos:rows.map(([nome,exercise,series,reps,descanso])=>({nome,itens:[{nome:exercise,series,reps,descanso,carga:'Individualizar',obs:conteudo}]}))}));
 function installModels(){const all=getData('modelosTreino');presets.forEach(p=>{if(!all.some(x=>x.id===p.id))all.push(copy(p));});return saveData('modelosTreino',all);}
 function assign(id){clear();const a=$('formArea');btn(a,'← Ficha do aluno',()=>profile(id),'secondary');a.appendChild(el('h3','Escolher plano de treino'));const all=getData('modelosTreino');if(!all.length)a.appendChild(el('p','Adiciona os planos base no separador Treinos ou cria um modelo.'));all.forEach(m=>{const box=panel(a,m.titulo);box.appendChild(el('p',m.conteudo||''));btn(box,'Escolher e adaptar',()=>planForm(id,'planosTreino',null,copy(m)));});}
-const oldProfile=profile;profile=function(id){oldProfile(id);if(!getData('alunos').some(s=>s.id===id))return;const box=panel($('formArea'),'PT e planos');btn(box,'💶 Mensalidade PT',()=>pt(id));btn(box,'🥊 Atribuir plano de treino',()=>assign(id),'secondary');};
+const oldProfile=profile;profile=function(id){
+ oldProfile(id);if(!getData('alunos').some(s=>s.id===id))return;
+ const box=panel($('formArea'),'PT e planos');
+ btn(box,'💶 Mensalidade PT',()=>pt(id));
+ btn(box,'🥊 Atribuir plano de treino',()=>assign(id),'secondary');
+ const status=el('p');status.setAttribute('role','status');
+ btn(box,'Remover treinos futuros',()=>removeFutureTraining(id,status),'danger');
+ box.appendChild(status);
+};
 const oldShow=show;show=function(k){generate();oldShow(k);if(k==='treinos'){const box=panel($('formArea'),'Planos prontos');btn(box,'Adicionar 3 planos base',()=>{if(installModels())show('treinos');});box.appendChild(el('p','Força geral, funcional e cardio. Podes editar e adaptar cada modelo antes de o guardar no aluno.'));}};
 if(!keys.includes(D))keys.push(D);
 generate();const subtitle=document.querySelector('header small');if(subtitle)subtitle.textContent='O teu centro de controlo pessoal · v5.3.2';
