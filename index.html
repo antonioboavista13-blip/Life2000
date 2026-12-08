@@ -147,9 +147,26 @@ nav {
  border-radius:999px;background:#a33238;color:#fff;text-align:center;
  font-size:11px;font-weight:700;line-height:1.55;vertical-align:middle;
 }
+.zero-pt-inbox{
+ display:flex;align-items:center;justify-content:space-between;gap:12px;
+ margin:0 0 16px;padding:14px 16px;width:100%;text-align:left;
+ border:1px solid #6d5542;border-radius:14px;background:#282127;color:#fff4e5;cursor:pointer;
+}
+.zero-pt-inbox strong,.zero-pt-inbox .hint{display:block}
+.zero-pt-inbox .hint{margin-top:4px;color:#dccec0;font-size:.875rem}
+.zero-pt-inbox .zero-pt-badge:not([hidden]){font-size:.875rem}
+.zero-pt-inbox:focus-visible,.zero-pt-open-sms:focus-visible{outline:2px solid #f1d09e;outline-offset:3px}
+#zero-pedidos-pt{scroll-margin:12px}
+#zero-pedidos-pt .zero-pt-sms{border:2px solid #9a7152;margin:12px 0;padding:14px;scroll-margin:12px}
+#zero-pedidos-pt .zero-pt-sms h4{margin:0 0 6px}
+#zero-pedidos-pt .zero-pt-open-sms{
+ display:flex;align-items:center;justify-content:center;min-height:44px;
+ margin:10px 0;padding:8px 12px;border-radius:10px;background:#f1d09e;color:#292022;
+ font-weight:750;text-decoration:none;text-align:center;
+}
 </style>
 <link rel="manifest" href="./zero.webmanifest">
-<script src="./agenda-pt.js?v=mensal1" defer></script>
+<script src="./agenda-pt.js?v=pedidos2" defer></script>
 </head>
 <body>
 <header>
@@ -159,6 +176,10 @@ nav {
 <main>
 <section id="home">
 <h2>O meu espaço</h2>
+<button id="zero-pt-inbox" class="zero-pt-inbox" type="button">
+ <span><strong>Pedidos de PT</strong><span class="hint">Aceitar, recusar ou responder por SMS</span></span>
+ <span><small class="zero-pt-badge" hidden></small> <span aria-hidden="true">›</span></span>
+</button>
 <div class="grid">
 <div class="card" onclick="show('agenda')">📅<b>Agenda<small class="zero-pt-badge" hidden></small></b><span>Tarefas e compromissos</span></div>
 <div class="card" onclick="show('alunos')">👥<b>Alunos</b><span>Fichas e planos</span></div>

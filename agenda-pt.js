@@ -29,29 +29,35 @@
  }
  function mount(container,renderCalendar,findConflicts) {
   clearInterval(timer);const version=++epoch;
-  panel=$('section');panel.className='subpanel';panel.id='zero-pedidos-pt';container.append(panel);
+  panel=$('section');panel.className='subpanel';panel.id='zero-pedidos-pt';panel.tabIndex=-1;container.append(panel);
   const box=panel;
   let busy=false;const values=new Map();
   const title=$('h3','Pedidos de PT');const state=$('p');state.setAttribute('role','status');
   const controls=$('div');controls.className='actionbar';
-  const list=$('div'),smsArea=$('div');box.append(title,state,controls,smsArea,list);
-  function showSMS(draft){
+  const list=$('div'),smsArea=$('div');box.append(title,state,smsArea,list,controls);
+  function showSMS(draft,heading='SMS pronto para enviar'){
    smsArea.replaceChildren();
    if(!draft||!/^\+?\d{7,15}$/.test(draft.number)||typeof draft.text!=='string')return false;
-   const card=$('section');card.className='subpanel';
-   card.append($('h4','Mensagem para o cliente'),$('p','Para: '+draft.number));
+   const card=$('section');card.className='subpanel zero-pt-sms';
+   card.append($('h4',heading),$('p','Para: '+draft.number));
    const preview=$('textarea');preview.value=draft.text;preview.readOnly=true;
    preview.rows=3;preview.setAttribute('aria-label','Mensagem a enviar ao cliente');
    const link=$('a','Abrir nas Mensagens');
    const apple=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
    // iOS uses &body= while some other clients follow the standard ?body=.
    link.href='sms:'+draft.number+(apple?'&body=':'?body=')+encodeURIComponent(draft.text);
-   link.style.display='inline-block';link.style.margin='0 12px 8px 0';
-   card.append(preview,link);
+   link.className='zero-pt-open-sms';
+   card.append(link,preview);
    button('Copiar texto',async()=>{try{await navigator.clipboard.writeText(draft.text);state.textContent='Texto copiado. Podes colá-lo nas Mensagens.'}catch{preview.focus();preview.select();state.textContent='Texto selecionado. Copia-o e cola-o nas Mensagens.'}},card);
    button('Fechar rascunho',()=>smsArea.replaceChildren(),card);
    card.append($('small','Revê a mensagem no iPhone e toca em Enviar. O ZERO não envia nada automaticamente.'));
-   smsArea.append(card);return true;
+   smsArea.append(card);
+   // iOS opens its composer from the owner's tap, never from an automatic redirect.
+   if(box.getClientRects().length){
+    link.focus({preventScroll:true});
+    card.scrollIntoView({block:'start'});
+   }
+   return true;
   }
   function button(label,fn,wrap=controls){
    const b=$('button',label);b.type='button';b.className='secondary';
@@ -82,12 +88,12 @@
      const conflicts=decision==='accept'?findConflicts(e):[];
      const question=decision==='accept'?(conflicts.length?'Já tens um compromisso a esta hora. Confirmar mesmo assim?':'Confirmar esta aula de PT?'):'Recusar este pedido de PT?';
      if(!confirm(question))return;
-     busy=true;
+     busy=true;smsArea.replaceChildren();
      try{
       const result=await api('decide',{id:r.id,decision,prepareSms:true});
       await refresh();
       if(version!==epoch||!box.isConnected||!value(tokenKey))return;
-      const drafted=showSMS(result.sms);
+      const drafted=showSMS(result.sms,decision==='accept'?'Aula confirmada · SMS pronto':'Pedido recusado · SMS pronto');
       state.textContent=(decision==='accept'?'Aula confirmada. ':'Pedido recusado. ')+(drafted?'SMS preparado abaixo. Ainda não foi enviado.':'Sem número válido para preparar o SMS.');
      }
      finally{busy=false}
@@ -108,13 +114,13 @@
    let quoted=price;
    async function monthly(action,extra){
     if(busy)return;
-    busy=true;
+    busy=true;smsArea.replaceChildren();
     try{
      const result=await api('monthly',{id:first.monthly_id,action,...extra});
      if(action==='quote'){quoted=result.price_cents;accept.disabled=false}
      else {values.delete(first.monthly_id);await refresh()}
      if(version!==epoch||!box.isConnected||!value(tokenKey))return;
-     const drafted=showSMS(result.sms);
+     const drafted=showSMS(result.sms,action==='quote'?'SMS com o preço pronto':action==='accept'?'Aulas confirmadas · SMS pronto':'Pedido recusado · SMS pronto');
      state.textContent=(action==='quote'?'Preço preparado. O pedido continua pendente.':action==='accept'?'Aulas confirmadas.':'Pedido recusado.')+(drafted?' Revê o SMS antes de enviar.':'');
     }finally{busy=false}
    }
@@ -197,6 +203,16 @@
  window.addEventListener('focus',refreshVisible);
  document.addEventListener('visibilitychange',refreshVisible);
  setInterval(refreshShortcuts,25000);
- if(new URLSearchParams(location.search).get('agenda')==='pt'){show('agenda');document.getElementById('zero-pedidos-pt')?.scrollIntoView()}
+ function openInbox(){
+  show('agenda');
+  const box=document.getElementById('zero-pedidos-pt');
+  if(!box)return;
+  // Keep the target at the top even while the first request list is loading.
+  box.parentElement.prepend(box);
+  box.focus({preventScroll:true});
+  box.scrollIntoView({block:'start'});
+ }
+ document.getElementById('zero-pt-inbox')?.addEventListener('click',openInbox);
+ if(new URLSearchParams(location.search).get('agenda')==='pt')openInbox();
  else refreshShortcuts();
 })();
