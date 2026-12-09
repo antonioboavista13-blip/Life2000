@@ -5707,6 +5707,26 @@ function generate(){
 }
 function panel(parent,title){const p=el('div');p.className='subpanel';p.appendChild(el('h3',title));parent.appendChild(p);return p;}
 function select(parent,label,options,value){parent.appendChild(el('label',label));const s=el('select');options.forEach(([v,t])=>{const o=el('option',t);o.value=v;s.appendChild(o);});s.value=value;parent.appendChild(s);return s;}
+const monthTitle=new Intl.DateTimeFormat('pt-PT',{month:'long',year:'numeric',timeZone:'UTC'});
+function forecastTitle(row){
+ return monthTitle.format(new Date(row.month+'-01T12:00:00Z'));
+}
+function forecast(s,dues=getData(D)){
+ const plan=s.ptMensal,value=Number(plan?.valor),day=Number(plan?.dia||6);
+ if(!plan?.ativo||!/^\d{4}-(0[1-9]|1[0-2])$/.test(plan.inicio)||!Number.isFinite(value)||value<0||!Number.isInteger(day)||day<1||day>28)return [];
+ const toIndex=ym=>{const [y,m]=ym.split('-').map(Number);return y*12+m-1;};
+ const first=Math.max(toIndex(today().slice(0,7))+1,toIndex(plan.inicio));
+ const rows=[];
+ const excluded=new Set(dues.filter(d=>d.alunoId===s.id).map(d=>d.mes));
+ if(Array.isArray(s.mensalidadesIgnoradas))s.mensalidadesIgnoradas.forEach(m=>excluded.add(m));
+ for(let i=first;i<first+3;i++){
+  const month=String(Math.floor(i/12)).padStart(4,'0')+'-'+String(i%12+1).padStart(2,'0');
+  if(excluded.has(month))continue;
+  const covered=!!(plan.pagoAte&&plan.pagoAte>=month+'-01');
+  rows.push({month,day,value:covered?0:value,covered});
+ }
+ return rows;
+}
 function pt(id,notice=''){
  clear();const student=getData('alunos').find(s=>s.id===id);if(!student)return students();
  const a=$('formArea'),p=student.ptMensal||{};btn(a,'← Ficha do aluno',()=>profile(id),'secondary');a.appendChild(el('h3','Mensalidade PT · '+student.nome));
@@ -5743,9 +5763,18 @@ function pt(id,notice=''){
  else inform('Não foi possível guardar no iPhone. Nenhuma mensalidade nova foi lançada.');
  });
  a.appendChild(status);if(notice)status.focus();
- const list=$('items');list.appendChild(el('h3','Mensalidades do aluno'));
+ const list=$('items');
  const dues=getData(D).filter(x=>x.alunoId===id).sort((a,b)=>b.mes.localeCompare(a.mes));
- if(!dues.length)list.appendChild(el('p','Sem mensalidades geradas. Ativa a mensalidade e guarda.'));
+ const upcoming=forecast(student,dues);
+ if(upcoming.length){
+  const box=panel(list,'Mensalidades previstas');
+  box.appendChild(el('p','Previsão baseada no plano guardado. Estes meses ainda não contam como dívida.'));
+  const rows=el('ul');
+  upcoming.forEach(row=>rows.appendChild(el('li',forecastTitle(row)+' · '+money(row.value)+(row.covered?' · Abrangida por «Já pago até»':' · Vencimento previsto: dia '+row.day))));
+  box.appendChild(rows);
+ }
+ list.appendChild(el('h3','Mensalidades lançadas'));
+ if(!dues.length)list.appendChild(el('p',p.ativo?'Ainda não há mensalidades lançadas.':'Sem mensalidades lançadas. Ativa o plano e guarda para gerar mensalidades automaticamente.'));
  dues.forEach(x=>{const box=panel(list,x.mes+' · '+money(x.valor));box.appendChild(el('p',x.pago?'Liquidada':(x.vencimento<today()?'Em atraso':'Pendente')));box.appendChild(el('p','Vencimento: '+x.vencimento));if(x.cobertoAte)box.appendChild(el('p','Abrangida pelo pagamento até '+x.cobertoAte));
  if(!x.pago)btn(box,'Remover mensalidade',()=>{if(removePendingDue(id,x.id))pt(id);},'danger');
  if(!x.pago)btn(box,'Registar recebimento',()=>{
@@ -5766,9 +5795,11 @@ const presets=[
 function installModels(){const all=getData('modelosTreino');presets.forEach(p=>{if(!all.some(x=>x.id===p.id))all.push(copy(p));});return saveData('modelosTreino',all);}
 function assign(id){clear();const a=$('formArea');btn(a,'← Ficha do aluno',()=>profile(id),'secondary');a.appendChild(el('h3','Escolher plano de treino'));const all=getData('modelosTreino');if(!all.length)a.appendChild(el('p','Adiciona os planos base no separador Treinos ou cria um modelo.'));all.forEach(m=>{const box=panel(a,m.titulo);box.appendChild(el('p',m.conteudo||''));btn(box,'Escolher e adaptar',()=>planForm(id,'planosTreino',null,copy(m)));});}
 const oldProfile=profile;profile=function(id){
- oldProfile(id);if(!getData('alunos').some(s=>s.id===id))return;
+ oldProfile(id);const student=getData('alunos').find(s=>s.id===id);if(!student)return;
  const box=panel($('formArea'),'PT e planos');
  btn(box,'💶 Mensalidade PT',()=>pt(id));
+ const [next]=forecast(student);
+ if(next)box.appendChild(el('p','Próxima mensalidade prevista: '+forecastTitle(next)+' · '+money(next.value)+(next.covered?' · Já coberta':'')));
  btn(box,'🥊 Atribuir plano de treino',()=>assign(id),'secondary');
  const status=el('p');status.setAttribute('role','status');
  btn(box,'Remover treinos futuros',()=>removeFutureTraining(id,status),'danger');
