@@ -155,7 +155,10 @@ nav {
 .zero-pt-inbox strong,.zero-pt-inbox .hint{display:block}
 .zero-pt-inbox .hint{margin-top:4px;color:#dccec0;font-size:.875rem}
 .zero-pt-inbox .zero-pt-badge:not([hidden]){font-size:.875rem}
-.zero-pt-inbox:focus-visible,.zero-pt-open-sms:focus-visible{outline:2px solid #f1d09e;outline-offset:3px}
+.zero-pt-inbox:focus-visible,.zero-pt-open-sms:focus-visible,.zero-reminder-link:focus-visible,#zero-training-reminders summary:focus-visible{outline:2px solid #f1d09e;outline-offset:3px}
+#zero-training-reminders summary{cursor:pointer;font-weight:700;min-height:44px;align-content:center}
+.zero-training-reminder-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;padding:10px 0;border-top:1px solid #575057}
+.zero-reminder-link{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 12px;border-radius:10px;background:#f1d09e;color:#292022;font-weight:700;text-decoration:none}
 #zero-pedidos-pt{scroll-margin:12px}
 #zero-pedidos-pt .zero-pt-sms{border:2px solid #9a7152;margin:12px 0;padding:14px;scroll-margin:12px}
 #zero-pedidos-pt .zero-pt-sms h4{margin:0 0 6px}
@@ -266,6 +269,12 @@ $("formArea").replaceChildren();
 $("items").replaceChildren();
 }
 function activeStudents(){return getData("alunos").filter(s=>!s.arquivadoFinanceiro);}
+function studentSmsNumber(value){
+ let number=String(value??"").trim().replace(/[\s().-]/g,"");
+ if(number.startsWith("00"))number="+"+number.slice(2);
+ if(/^[29]\d{8}$/.test(number))number="+351"+number;
+ return /^\+[1-9]\d{7,14}$/.test(number)?number:"";
+}
 function stats(){
 $("totalAlunos").textContent=activeStudents().length;
 $("totalAgenda").textContent=getData("agenda").length;
@@ -353,6 +362,7 @@ a.appendChild(el("h3",id?"Editar aluno":"Novo aluno"));
 let f={};
 [
 ["nome","Nome","text"],
+["telefone","Telemóvel (opcional)","tel"],
 ["idade","Idade","number"],
 ["altura","Altura (cm)","number"],
 ["peso","Peso (kg)","number"],
@@ -365,6 +375,7 @@ let v={};
 Object.keys(f).forEach(k=>v[k]=f[k].value.trim());
 v.obs=obs.value.trim();
 if(!v.nome)return alert("Preenche o nome.");
+if(v.telefone&&!studentSmsNumber(v.telefone))return alert("Indica um telemóvel válido. Para um número estrangeiro, inclui o indicativo (por exemplo, +34).");
 let d=getData("alunos"),newId=id||uid();
 if(id){
 let i=d.findIndex(z=>z.id===id);
@@ -386,6 +397,7 @@ btn(a,"← Lista de alunos",students,"secondary");
 a.appendChild(el("h2",x.nome));
 [
 ["Idade",x.idade?x.idade+" anos":"—"],
+["Telemóvel",x.telefone||"—"],
 ["Altura",x.altura?x.altura+" cm":"—"],
 ["Peso",x.peso?x.peso+" kg":"—"],
 ["Objetivo",x.objetivo||"—"],
@@ -1293,6 +1305,7 @@ profile = function(id) {
 
   [
     ["Idade", student.idade ? student.idade + " anos" : "—"],
+    ["Telemóvel", student.telefone || "—"],
     ["Altura", student.altura ? student.altura + " cm" : "—"],
     ["Peso", student.peso ? student.peso + " kg" : "—"],
     ["Objetivo", student.objetivo || "—"],
@@ -4254,6 +4267,50 @@ function styleButton(b,active){
  b.style.background=active?'#b94b50':'#555860';
  b.style.color='#fff';
 }
+function drawTomorrowReminders(box){
+ const now=new Date();
+ const day=addDays(new Date(now.getFullYear(),now.getMonth(),now.getDate()),1);
+ const date=iso(day);
+ if(box.dataset.date===date)return;
+ const firstDraw=!box.dataset.date;
+ box.dataset.date=date;
+ const people=new Map(activeStudents().map(s=>[s.id,s]));
+ const seen=new Set(),rows=[];
+ for(const event of eventsBetween(day,day)){
+  if(event.onlinePT||event.legacy||event.mensalidadeId||!['PT','Treino'].includes(event.category))continue;
+  const student=people.get(event.studentId);
+  if(!student||!/^([01]\d|2[0-3]):[0-5]\d$/.test(event.time))continue;
+  const key=JSON.stringify([event.studentId,event.time]);
+  if(seen.has(key))continue;
+  seen.add(key);rows.push({event,student});
+ }
+ box.replaceChildren(el('summary',rows.length?'Treinos de amanhã · '+rows.length:'Treinos de amanhã'));
+ if(firstDraw)box.open=rows.length>0;
+ if(!rows.length){box.append(el('p','Sem treinos de amanhã com aluno associado.'));return;}
+ box.append(el('p',pretty(day,{weekday:'long',day:'numeric',month:'long'})+' · O SMS só sai depois de tocares em Enviar.'));
+ const apple=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+ for(const {event,student} of rows){
+  const row=el('div');row.className='zero-training-reminder-row';
+  row.append(el('strong',event.time+' · '+student.nome));
+  const number=studentSmsNumber(student.telefone);
+  if(!number){
+   btn(row,'Adicionar ou corrigir telemóvel',()=>studentForm(student.id),'secondary');
+  }else{
+   const firstName=String(student.nome||'').trim().split(/\s+/)[0];
+   const body=(firstName?'Olá, '+firstName+'!':'Olá!')+' Só para lembrar que tens treino amanhã às '+event.time+'. Até amanhã!';
+   const link=el('a','Abrir SMS');
+   link.className='zero-reminder-link';
+   link.setAttribute('aria-label','Abrir SMS para '+student.nome+' sobre o treino das '+event.time);
+   link.href='sms:'+number+(apple?'&body=':'?body=')+encodeURIComponent(body);
+   link.addEventListener('click',e=>{
+    const today=new Date();
+    if(iso(addDays(today,1))!==date){e.preventDefault();drawTomorrowReminders(box);}
+   });
+   row.append(link);
+  }
+  box.append(row);
+ }
+}
 function calendar(){
  current='agenda';
  clear();
@@ -4294,6 +4351,10 @@ function calendar(){
  btn(controls,'+ Nova marcação',()=>editEvent());
  form.appendChild(toolbar);
 
+ const reminders=el('details');
+ reminders.id='zero-training-reminders';
+ reminders.className='subpanel';
+ form.appendChild(reminders);
  const view=el('div');
  view.className='subpanel';
  form.appendChild(view);
@@ -4326,6 +4387,7 @@ function calendar(){
   return b;
  }
  function render(){
+  drawTomorrowReminders(reminders);
   view.replaceChildren();
   const label=mode==='month'?
    pretty(cursor,{month:'long',year:'numeric'}):
