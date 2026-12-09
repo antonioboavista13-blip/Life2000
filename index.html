@@ -5692,16 +5692,22 @@ function removeFutureTraining(id,status){
  const changes={agenda50:plan.agenda50};if(plan.agenda)changes.agenda=plan.agenda;
  if(write(changes)){stats();status.textContent='Treinos futuros removidos da Agenda. Os anteriores foram mantidos.'}
 }
-function generate(){
- const month=today().slice(0,7),all=getData(D);let changed=false;
- getData('alunos').forEach(s=>{const p=s.ptMensal;if(!p?.ativo||!p.inicio||p.inicio>month||(Array.isArray(s.mensalidadesIgnoradas)&&s.mensalidadesIgnoradas.includes(month))||all.some(x=>x.alunoId===s.id&&x.mes===month))return;
+function addCurrentDue(s,month,all){
+ const p=s.ptMensal;
+ if(!p?.ativo||!p.inicio||p.inicio>month||(Array.isArray(s.mensalidadesIgnoradas)&&s.mensalidadesIgnoradas.includes(month))||all.some(x=>x.alunoId===s.id&&x.mes===month))return false;
  const covered=p.pagoAte&&p.pagoAte>=month+'-01';
- all.push({id:uid(),alunoId:s.id,mes:month,valor:covered?0:Number(p.valor),vencimento:month+'-'+String(p.dia||6).padStart(2,'0'),pago:!!covered||Number(p.valor)===0,dataLiquidacao:'',ptAutomatico:true,cobertoAte:covered?p.pagoAte:''});changed=true;});
+ all.push({id:uid(),alunoId:s.id,mes:month,valor:covered?0:Number(p.valor),vencimento:month+'-'+String(p.dia||6).padStart(2,'0'),pago:!!covered||Number(p.valor)===0,dataLiquidacao:'',ptAutomatico:true,cobertoAte:covered?p.pagoAte:''});
+ return true;
+}
+function generate(){
+ const month=today().slice(0,7),all=getData(D);
+ let changed=false;
+ getData('alunos').forEach(s=>{if(addCurrentDue(s,month,all))changed=true});
  if(changed)saveData(D,all);
 }
 function panel(parent,title){const p=el('div');p.className='subpanel';p.appendChild(el('h3',title));parent.appendChild(p);return p;}
 function select(parent,label,options,value){parent.appendChild(el('label',label));const s=el('select');options.forEach(([v,t])=>{const o=el('option',t);o.value=v;s.appendChild(o);});s.value=value;parent.appendChild(s);return s;}
-function pt(id){
+function pt(id,notice=''){
  clear();const student=getData('alunos').find(s=>s.id===id);if(!student)return students();
  const a=$('formArea'),p=student.ptMensal||{};btn(a,'← Ficha do aluno',()=>profile(id),'secondary');a.appendChild(el('h3','Mensalidade PT · '+student.nome));
  const active=select(a,'Mensalidade automática',[['sim','Ativa'],['nao','Desativada']],p.ativo?'sim':'nao');
@@ -5711,9 +5717,13 @@ function pt(id){
  const day=field(a,'Dia de vencimento',p.dia||6,'number');day.min='1';day.max='28';
  const covered=field(a,'Já pago até (opcional)',p.pagoAte||'','date');
  a.appendChild(el('p','Gera uma mensalidade por aluno no mês atual quando abres o ZERO. Meses anteriores não são cobrados retroativamente. A data “já pago até” cobre o mês em que termina.'));
+ const status=el('p',notice);status.setAttribute('role','status');status.tabIndex=-1;
+ function inform(text){status.textContent=text;status.focus();}
  btn(a,'Guardar mensalidade PT',()=>{
  const value=Number(amount.value),due=Number(day.value);
- if(!amount.value.trim()||!Number.isFinite(value)||value<0||!start.value||!Number.isInteger(due)||due<1||due>28)return alert('Verifica o valor, o mês inicial e o dia (1 a 28).');
+ if(!amount.value.trim()||!Number.isFinite(value)||value<0)return inform('Preenche «Valor mensal (€)» com um número igual ou superior a zero.');
+ if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(start.value))return inform('Escolhe o mês em «Primeiro mês a cobrar».');
+ if(!Number.isInteger(due)||due<1||due>28)return inform('O dia de vencimento tem de estar entre 1 e 28.');
  const all=getData('alunos'),s=all.find(x=>x.id===id);if(!s)return;
  s.ptMensal={ativo:active.value==='sim',valor:value,dia:due,inicio:start.value,pagoAte:covered.value};
  const dues=getData(D),month=today().slice(0,7);
@@ -5721,8 +5731,18 @@ function pt(id){
  if(pending.length&&confirm('Atualizar também as '+pending.length+' mensalidade(s) pendente(s) deste mês e dos próximos? Os recebimentos já registados serão mantidos.')){
   pending.forEach(x=>{const paid=covered.value&&covered.value>=x.mes+'-01';x.valor=paid?0:value;x.vencimento=x.mes+'-'+String(due).padStart(2,'0');x.pago=!!paid||value===0;x.cobertoAte=paid?covered.value:'';});
  }
- if(write({alunos:all,[D]:dues})){generate();pt(id);}
+ const created=addCurrentDue(s,month,dues);
+ const currentDue=dues.find(x=>x.alunoId===id&&x.mes===month);
+ let result;
+ if(!s.ptMensal.ativo)result='Plano guardado com a cobrança automática desativada. Para lançar este mês, escolhe «Ativa» e volta a guardar.';
+ else if(s.ptMensal.inicio>month)result='Plano guardado. A primeira mensalidade será gerada em '+s.ptMensal.inicio+', quando abrires o ZERO nesse mês.';
+ else if(!currentDue)result='Plano guardado. A mensalidade deste mês foi removida e não é recriada automaticamente. Podes lançá-la à mão em Finanças → + Mensalidade.';
+ else if(currentDue.pago)result='Plano guardado. A mensalidade de '+month+' consta como liquidada'+(currentDue.cobertoAte?' por estar abrangida por «Já pago até»':'')+'.';
+ else result=created?'Mensalidade de '+month+' lançada: '+money(currentDue.valor)+'.':'Plano guardado. A mensalidade de '+month+' já está na lista.';
+ if(write({alunos:all,[D]:dues})){pt(id,result);}
+ else inform('Não foi possível guardar no iPhone. Nenhuma mensalidade nova foi lançada.');
  });
+ a.appendChild(status);if(notice)status.focus();
  const list=$('items');list.appendChild(el('h3','Mensalidades do aluno'));
  const dues=getData(D).filter(x=>x.alunoId===id).sort((a,b)=>b.mes.localeCompare(a.mes));
  if(!dues.length)list.appendChild(el('p','Sem mensalidades geradas. Ativa a mensalidade e guarda.'));
