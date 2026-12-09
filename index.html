@@ -187,6 +187,7 @@ nav {
 <div class="card" onclick="show('nutricao')">🥗<b>Nutrição</b><span>Modelos alimentares</span></div>
 <div class="card" onclick="show('notas')">📝<b>Notas</b><span>Ideias e organização</span></div>
 <div class="card" onclick="show('definicoes')">⚙️<b>Definições</b><span>Cópias de segurança</span></div>
+<button type="button" class="card" id="zero-access-drawer" style="text-align:left;color:inherit;font:inherit">🔑<b>Utilizadores</b><span>Pedidos, contas e acessos<small hidden aria-live="polite"></small></span></button>
 </div>
 <div class="stats">
 <div class="stat"><strong id="totalAlunos">0</strong><small>Alunos</small></div>
@@ -5863,6 +5864,103 @@ if(grid&&!document.getElementById("zeroPTBookingsCard")){
  const s=document.createElement("span");s.textContent="Horários, reservas e link para clientes";
  c.append(b,s);c.onclick=openPTBookings;grid.appendChild(c);
 }
+})();
+</script>
+<script>
+(()=>{
+ const site='https://zero-acesso.levelcormorant8.chatgpt.site';
+ const shortcut=document.getElementById('zero-access-drawer'), count=shortcut.querySelector('small');
+ const tokenKey='zero_access_device_v1';
+ const get=()=>{try{return localStorage.getItem(tokenKey)||''}catch{return ''}};
+ let regPromise, badgeQuery;
+ async function api(action,body){
+  const token=get();
+  const headers={...(body?{'Content-Type':'application/json'}:{}),...(token?{Authorization:'Bearer '+token}:{})};
+  const r=await fetch(site+'/device/'+action,{method:body?'POST':'GET',headers,body:body?JSON.stringify(body):undefined,credentials:'omit',cache:'no-store',signal:AbortSignal.timeout(8500)});
+  const d=await r.json();if(!r.ok){const e=new Error(d.error||'Não foi possível concluir.');e.status=r.status;throw e;}return d;
+ }
+ function updateBadge(n){count.hidden=n<=0;count.textContent=n>0?' · '+n+' por aprovar':''}
+ async function refresh(){
+  if(!get()){updateBadge(0);return;}
+  if(badgeQuery)return badgeQuery;
+  badgeQuery=(async()=>{try{const d=await api('count');updateBadge(Number(d.pending)||0);}catch(e){if(e.status===401){localStorage.removeItem(tokenKey);updateBadge(0);}}finally{badgeQuery=null;}})();
+  return badgeQuery;
+ }
+ function hasPush(){return !!(navigator.serviceWorker&&window.PushManager&&window.Notification);}
+ function prepareSW(){
+  if(!regPromise){
+   regPromise=navigator.serviceWorker.register('./zero-access-sw.js',{scope:'./contas/'}).then(reg=>{
+    if(reg.active?.state==='activated')return reg;
+    return new Promise((resolve,reject)=>{
+     const worker=reg.installing||reg.waiting||reg.active;
+     if(!worker){reject(Error('Não foi possível preparar os avisos.'));return;}
+     const timer=setTimeout(()=>reject(Error('A preparação dos avisos demorou demasiado.')),6500);
+     const apply=()=>{if(worker.state==='activated'){clearTimeout(timer);resolve(reg)}else if(worker.state==='redundant'){clearTimeout(timer);reject(Error('Não foi possível preparar os avisos.'));}};
+     worker.addEventListener('statechange',apply);apply();
+    });
+   }).catch(e=>{regPromise=null;throw e;});
+  }
+  return regPromise;
+ }
+ function open(){
+  document.getElementById('home').classList.add('hidden');
+  document.getElementById('editor').classList.remove('hidden');
+  document.getElementById('sectionTitle').textContent='Utilizadores';
+  const form=document.getElementById('formArea'),items=document.getElementById('items');
+  form.replaceChildren();items.replaceChildren();
+  function add(tag,txt,to=form){const node=document.createElement(tag);node.textContent=txt;to.append(node);return node;}
+  add('h3','Contas e pedidos de acesso');
+  add('p','Consulta quem se registou, aprova pedidos e suspende ou reativa contas. Não vês os registos pessoais de cada utilizador.');
+  const admin=add('a','Abrir painel de utilizadores');admin.href=site+'/admin';admin.rel='noopener';admin.target='_blank';
+  admin.style.cssText='display:inline-block;padding:12px;background:#d9b77c;color:#17191e;border-radius:9px;font-weight:700;text-decoration:none';
+  const box=add('div','');box.className='subpanel';box.style.marginTop='1rem';
+  add('h3','Avisos de novos pedidos',box);
+  const controls=add('div','',box);
+  const status=add('p','',box);status.setAttribute('role','status');
+  function button(label,fn,wrap=controls){
+   const b=add('button',label,wrap);b.type='button';b.style.marginTop='.5rem';
+   b.onclick=async()=>{b.disabled=true;try{await fn();}catch(e){status.textContent=e.message||'Não foi possível concluir.';}finally{b.disabled=false;}};
+   return b;
+  }
+  function draw(){
+   controls.replaceChildren();
+   if(!get()){
+    add('p','Gera um código no painel de utilizadores e cola-o aqui para associares este dispositivo.',controls);
+    const label=add('label','Código de ligação',controls);label.htmlFor='zeroAccessDevice';
+    const input=add('input','',controls);input.id='zeroAccessDevice';input.type='text';input.autocomplete='off';input.spellcheck=false;
+    button('Ligar este dispositivo',async()=>{const r=await api('pair',{code:input.value.trim()});localStorage.setItem(tokenKey,r.token);draw();await refresh();status.textContent='Dispositivo ligado. Podes ativar os avisos.';});
+    return;
+   }
+   button('Atualizar contador',async()=>{await refresh();status.textContent='Contador atualizado.';});
+   const isIOS=/iPhone|iPad|iPod/.test(navigator.userAgent);
+   if(isIOS&&navigator.standalone!==true&&!matchMedia('(display-mode: standalone)').matches) add('p','Para receber avisos no iPhone, abre a ZERO pelo ícone do ecrã principal.',controls);
+   else if(hasPush()){
+    prepareSW().catch(()=>{});
+    button('Ativar avisos',async()=>{
+     if(Notification.permission!=='granted'&&await Notification.requestPermission()!=='granted')throw Error('Permite os avisos da ZERO nas definições do dispositivo.');
+     const [reg,r]=await Promise.all([prepareSW(),api('key')]);
+     const key=Uint8Array.from(atob(r.publicKey.replace(/-/g,'+').replace(/_/g,'/')+'='.repeat((4-r.publicKey.length%4)%4)),c=>c.charCodeAt(0));
+     const sub=await reg.pushManager.getSubscription()||await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:key});
+     await api('subscribe',{subscription:sub.toJSON()});status.textContent='Avisos ligados. Usa «Testar aviso» para confirmar.';
+    });
+    button('Testar aviso',async()=>{await api('test',{});status.textContent='Teste enviado ao dispositivo. Verifica as notificações.';});
+   }else add('p','Este navegador não mostra avisos fora da app. O contador continua disponível.',controls);
+   button('Desligar deste dispositivo',async()=>{if(!confirm('Desligar os avisos de utilizadores deste dispositivo?'))return;await api('disconnect',{});localStorage.removeItem(tokenKey);updateBadge(0);draw();status.textContent='Dispositivo desligado.';});
+  }
+  draw();
+  add('h3','Link de inscrição',items);
+  add('p','Partilha o link por WhatsApp ou de outra forma. A inscrição não dá acesso sem a tua aprovação.',items);
+  const label=add('label','Link para pedir acesso',items);label.htmlFor='zeroAccessLink';
+  const input=add('input','',items);input.id='zeroAccessLink';input.value=site+'/';input.readOnly=true;
+  const copied=add('p','',items);copied.setAttribute('role','status');
+  add('button','Copiar link',items).onclick=async()=>{try{await navigator.clipboard.writeText(input.value);copied.textContent='Link copiado.';}catch{input.focus();input.select();copied.textContent='Copia o link selecionado.';}};
+ }
+ shortcut.addEventListener('click',open);
+ addEventListener('focus',refresh);
+ document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()});
+ setInterval(()=>{if(!document.hidden)refresh()},30000);
+ refresh();
+ if(new URLSearchParams(location.search).get('utilizadores')==='1')open();
 })();
 </script>
 </body>
