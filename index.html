@@ -264,8 +264,9 @@ function clear(){
 $("formArea").replaceChildren();
 $("items").replaceChildren();
 }
+function activeStudents(){return getData("alunos").filter(s=>!s.arquivadoFinanceiro);}
 function stats(){
-$("totalAlunos").textContent=getData("alunos").length;
+$("totalAlunos").textContent=activeStudents().length;
 $("totalAgenda").textContent=getData("agenda").length;
 }
 function show(k){
@@ -328,7 +329,7 @@ renderStudents();
 }
 function renderStudents(q=""){
 let a=$("items");a.replaceChildren();
-let d=getData("alunos").filter(x=>
+let d=activeStudents().filter(x=>
 String(x.nome||"").toLowerCase().includes(q.toLowerCase()));
 if(!d.length)a.textContent="Nenhum aluno encontrado.";
 d.forEach(x=>{
@@ -625,7 +626,7 @@ btn(ac,"Guardar modelo",()=>{
 if(!title.value.trim())return alert("Preenche o nome.");
 sync();
 let all=getData(key);
-let obj={id:id||uid(),titulo:title.value.trim(),conteudo:desc.value.trim(),blocos,estruturado:blocks.length>0};
+let obj={id:id||uid(),titulo:title.value.trim(),conteudo:desc.value.trim(),blocos:blocks,estruturado:blocks.length>0};
 let i=all.findIndex(z=>z.id===id);
 if(i>=0)all[i]=obj;else all.push(obj);
 if(saveData(key,all))models(key);
@@ -1308,10 +1309,7 @@ profile = function(id) {
     () => studentForm(id), "secondary");
 
   btn(studentActions, "Eliminar aluno", () => {
-    if (!confirm("Eliminar aluno e todos os seus planos?")) return;
-
-    const data = getData("alunos").filter(s => s.id !== id);
-    if (saveData("alunos", data)) {
+    if (window.zeroDeleteStudent(id)) {
       students();
       stats();
     }
@@ -3598,9 +3596,7 @@ function payments(id){
   line(b,'Descrição',p.descricao);
   line(b,'Método',p.metodo);
   btn(b,'Eliminar',()=>{
-   if(confirm('Eliminar este pagamento?')&&updateStudent(id,x=>
-    x.pagamentos=(x.pagamentos||[]).filter(y=>y.id!==p.id)
-   ))payments(id);
+   if(window.zeroDeleteReceipt(id,p.id))payments(id);
   },'danger');
   list.appendChild(b);
  });
@@ -3822,17 +3818,14 @@ function finance49(){
    info49(b,'Vencimento',x.vencimento||'—');
    info49(b,'Estado',x.pago?'Liquidada':'Pendente');
    const ac=actions(b);
-   btn(ac,x.pago?'Marcar pendente':'Marcar liquidada',()=>{
-    const all=getData(DUES);
-    const entry=all.find(z=>z.id===x.id);
-    if(!entry)return;
-    if(window.zeroPTTogglePayment(entry.id))render();
+   const student=activeStudents().find(s=>s.id===x.alunoId);
+   if(student)btn(ac,x.pago?'Marcar pendente':'Marcar liquidada',()=>{
+    if(window.zeroPTTogglePayment(x.id))render();
    },'secondary');
-   btn(ac,'Eliminar',()=>{
-    if(!confirm('Eliminar esta mensalidade?'))return;
-    if(saveData(DUES,getData(DUES).filter(z=>z.id!==x.id)))
-     render();
+   if(!x.pago)btn(ac,'Eliminar',()=>{
+    if(window.zeroRemovePendingDue(x.alunoId,x.id))render();
    },'danger');
+   if(!student)b.appendChild(el('small',x.pago?'Registo de um aluno sem ficha ativa.':'Sem ficha ativa. Podes remover esta mensalidade da lista.'));
    dueList.appendChild(b);
   });
 
@@ -3874,7 +3867,7 @@ function dueForm49(){
  btn(a,'← Finanças',finance49,'secondary');
  a.appendChild(el('h3','Nova mensalidade'));
 
- const studentsData=getData('alunos');
+ const studentsData=activeStudents();
  if(!studentsData.length){
   a.appendChild(el('p','Cria primeiro um aluno.'));
   return;
@@ -4425,6 +4418,7 @@ function editEvent(id=null){
  clear();
  const a=$('formArea');
  const old=entries().find(e=>e.id===id)||{};
+ a.dataset.zeroEditingEvent=old.id||'';
  btn(a,'← Calendário',calendar,'secondary');
  a.appendChild(el('h3',id?'Editar marcação':'Nova marcação'));
  const title=field(a,'Título',old.title||'');
@@ -4446,7 +4440,7 @@ function editEvent(id=null){
  const empty=el('option','Sem aluno associado');
  empty.value='';
  student.appendChild(empty);
- getData('alunos').forEach(s=>{
+ activeStudents().forEach(s=>{
   const o=el('option',s.nome);
   o.value=s.id;
   student.appendChild(o);
@@ -4706,7 +4700,7 @@ function install51(){
  panel.className='subpanel';
  panel.appendChild(el('h3','🔎 Pesquisa e agenda diária'));
 
- const students=getData('alunos');
+ const students=activeStudents();
  panel.appendChild(el('label','Filtrar por aluno'));
  const select=el('select');
  const empty=el('option','Todos os alunos');
@@ -4794,28 +4788,10 @@ function install51(){
 }
 
 /* Aviso de conflitos antes de guardar */
-let editing51=null;
-
 area51.addEventListener('click',event=>{
  const button=event.target.closest('button');
  if(!button)return;
-
  const text=button.textContent.trim();
-
- if(text==='Editar'&&current==='agenda'){
-  const card=button.closest('.subpanel');
-  const heading=card?.querySelector('b')?.textContent||'';
-  const events=getData(KEY51);
-  const match=events.find(e=>
-   heading.includes(e.title)&&heading.startsWith(e.time+' ·')
-  );
-  editing51=match?.id||null;
- }
-
- if(text==='+ Nova marcação'){
-  editing51=null;
- }
-
  if(text!=='Guardar marcação'||current!=='agenda')return;
 
  const fields=[...area51.querySelectorAll('input')];
@@ -4840,6 +4816,7 @@ area51.addEventListener('click',event=>{
   until
  };
 
+ const editingId=area51.dataset.zeroEditingEvent;
  const horizon=candidate.repeat==='none'?1:365;
  const conflicts=[];
  const startDate=date51(day);
@@ -4849,7 +4826,7 @@ area51.addEventListener('click',event=>{
   if(!active51(candidate,occurrence))continue;
 
   appointments51(occurrence).forEach(e=>{
-   if(editing51&&e.id===editing51)return;
+   if(editingId&&e.id===editingId)return;
    const otherStart=minutes51(e.time);
    const otherEnd=otherStart+Number(e.duration||60);
    if(start<otherEnd&&end>otherStart){
@@ -4862,10 +4839,7 @@ area51.addEventListener('click',event=>{
   if(conflicts.length>=3)break;
  }
 
- if(!conflicts.length){
-  editing51=null;
-  return;
- }
+ if(!conflicts.length)return;
 
  const details=conflicts.map(c=>
   format51(c.day)+' às '+c.event.time+
@@ -4883,8 +4857,6 @@ area51.addEventListener('click',event=>{
  if(!proceed){
   event.preventDefault();
   event.stopImmediatePropagation();
- }else{
-  editing51=null;
  }
 },true);
 
@@ -4900,7 +4872,6 @@ stats=function(){
 show=function(k){
  previousShow51(k);
  if(k==='agenda'){
-  editing51=null;
   install51();
  }
 };
@@ -5666,20 +5637,64 @@ window.zeroPTTogglePayment=function(id){
  else{const pid=uid();s.pagamentos.unshift({id:pid,data:today(),valor:Number(entry.valor),descricao:'PT — '+entry.mes,metodo:'Outro',mensalidadeId:entry.id});entry.pago=true;entry.dataLiquidacao=today();entry.pagamentoId=pid;}
  return write({alunos:people,[D]:dues});
 };
-function removePendingDue(id,dueId){
- const dues=getData(D),entry=dues.find(x=>x.id===dueId&&x.alunoId===id&&!x.pago);
- const people=getData('alunos'),student=people.find(s=>s.id===id);
- if(!entry||!student)return false;
- if(!confirm('Remover a mensalidade pendente de '+entry.mes+' ('+money(entry.valor)+') de '+student.nome+'? Não será marcada como paga nem criada de novo automaticamente.'))return false;
- const skipped=Array.isArray(student.mensalidadesIgnoradas)?student.mensalidadesIgnoradas:[];
- student.mensalidadesIgnoradas=[...new Set([...skipped,entry.mes])];
- const changed={alunos:people,[D]:dues.filter(x=>x!==entry)};
+function removeDueReminders(changed,removed){
  for(const key of ['agenda','agenda50']){
-  const rows=getData(key), remaining=rows.filter(x=>x.mensalidadeId!==entry.id);
+  const rows=getData(key),remaining=rows.filter(x=>!removed.has(x.mensalidadeId));
   if(rows.length!==remaining.length)changed[key]=remaining;
  }
- return write(changed);
+ return changed;
 }
+function removePendingDue(id,dueId){
+ const dues=getData(D),entry=dues.find(x=>x.id===dueId&&x.alunoId===id&&!x.pago);
+ const people=getData('alunos'),student=people.find(s=>s.id===id&&!s.arquivadoFinanceiro);
+ if(!entry)return false;
+ const who=student?' de '+student.nome:'';
+ if(!confirm('Remover a mensalidade pendente de '+entry.mes+' ('+money(entry.valor)+')'+who+'? Não será marcada como paga nem criada de novo automaticamente.'))return false;
+ const changed={[D]:dues.filter(x=>x!==entry)};
+ if(student){
+  const skipped=Array.isArray(student.mensalidadesIgnoradas)?student.mensalidadesIgnoradas:[];
+  student.mensalidadesIgnoradas=[...new Set([...skipped,entry.mes])];
+  changed.alunos=people;
+ }
+ return write(removeDueReminders(changed,new Set([entry.id])));
+}
+window.zeroRemovePendingDue=removePendingDue;
+window.zeroDeleteReceipt=function(id,receiptId){
+ const people=getData('alunos'),student=people.find(s=>s.id===id&&!s.arquivadoFinanceiro);
+ const receipt=student?.pagamentos?.find(p=>p.id===receiptId);
+ if(!receipt)return false;
+ const dues=getData(D);
+ const entry=dues.find(x=>x.alunoId===id&&(x.id===receipt.mensalidadeId||x.pagamentoId===receipt.id));
+ const remaining=student.pagamentos.filter(p=>p.id!==receiptId);
+ const linked=entry&&remaining.find(p=>p.mensalidadeId===entry.id||p.id===entry.pagamentoId);
+ if(!confirm(entry&&!linked?'Eliminar este recebimento? A mensalidade correspondente volta a ficar pendente.':'Eliminar este pagamento?'))return false;
+ student.pagamentos=remaining;
+ const changed={alunos:people};
+ if(entry){
+  entry.pago=!!linked;
+  entry.dataLiquidacao=linked?.data||'';
+  if(linked)entry.pagamentoId=linked.id;else delete entry.pagamentoId;
+  changed[D]=dues;
+ }
+ return write(changed);
+};
+window.zeroDeleteStudent=function(id){
+ const people=getData('alunos'),student=people.find(s=>s.id===id&&!s.arquivadoFinanceiro);
+ if(!student)return false;
+ const dues=getData(D),own=dues.filter(x=>x.alunoId===id);
+ const unpaid=own.filter(x=>!x.pago);
+ const payments=Array.isArray(student.pagamentos)?student.pagamentos:[];
+ const keepsHistory=payments.length>0||own.some(x=>x.pago);
+ if(!confirm('Eliminar a ficha de '+student.nome+' e os seus planos?'+
+  (unpaid.length?' Serão removidas '+unpaid.length+' mensalidade(s) pendente(s).':'')+
+  (keepsHistory?' Os pagamentos e as mensalidades liquidadas ficam no histórico financeiro.':'')+
+  ' Os treinos na Agenda não serão removidos.'))return false;
+ const updated=people.filter(s=>s.id!==id);
+ if(keepsHistory)updated.push({id,nome:student.nome,arquivadoFinanceiro:true,pagamentos:payments});
+ const removed=new Set(unpaid.map(x=>x.id)),changed={alunos:updated};
+ if(removed.size)changed[D]=dues.filter(x=>!removed.has(x.id));
+ return write(removeDueReminders(changed,removed));
+};
 function removeFutureTraining(id,status){
  const student=getData('alunos').find(s=>s.id===id);
  if(!student)return;
@@ -5795,7 +5810,9 @@ const presets=[
 function installModels(){const all=getData('modelosTreino');presets.forEach(p=>{if(!all.some(x=>x.id===p.id))all.push(copy(p));});return saveData('modelosTreino',all);}
 function assign(id){clear();const a=$('formArea');btn(a,'← Ficha do aluno',()=>profile(id),'secondary');a.appendChild(el('h3','Escolher plano de treino'));const all=getData('modelosTreino');if(!all.length)a.appendChild(el('p','Adiciona os planos base no separador Treinos ou cria um modelo.'));all.forEach(m=>{const box=panel(a,m.titulo);box.appendChild(el('p',m.conteudo||''));btn(box,'Escolher e adaptar',()=>planForm(id,'planosTreino',null,copy(m)));});}
 const oldProfile=profile;profile=function(id){
- oldProfile(id);const student=getData('alunos').find(s=>s.id===id);if(!student)return;
+ const student=activeStudents().find(s=>s.id===id);
+ if(!student)return students();
+ oldProfile(id);
  const box=panel($('formArea'),'PT e planos');
  btn(box,'💶 Mensalidade PT',()=>pt(id));
  const [next]=forecast(student);
